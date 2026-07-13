@@ -1,0 +1,7 @@
+asyncpg
+numpy
+aiohttp
+python-dotenv
+pandas
+plotly
+streamlit
