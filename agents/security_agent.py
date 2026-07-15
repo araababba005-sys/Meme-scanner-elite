@@ -1,56 +1,54 @@
 import aiohttp
-import logging
-
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+import os
+from typing import Dict, Any
 
 class SecurityAgent:
-    def __init__(self, helius_api_key: str):
-        self.helius_api_key = helius_api_key
-        self.base_url = "https://api.helius.xyz/v0"
-
-    async def check_token(self, token_mint: str):
-        try:
-            async with aiohttp.ClientSession() as session:
-                url = f"{self.base_url}/tokens/{token_mint}/metadata"
-                params = {"api-key": self.helius_api_key}
-                async with session.get(url, params=params) as resp:
-                    if resp.status != 200:
-                        return self._default("API error")
-                    data = await resp.json()
-                    mint_auth = data.get('mint_authority')
-                    freeze_auth = data.get('freeze_authority')
-                    is_safe = True
-                    notes = []
-                    if mint_auth and mint_auth != "None":
-                        is_safe = False
-                        notes.append("Mint authority active")
-                    if freeze_auth and freeze_auth != "None":
-                        is_safe = False
-                        notes.append("Freeze authority active")
+    def __init__(self, db_pool):
+        self.db_pool = db_pool
+        self.helius_api_key = os.getenv("HELIUS_API_KEY")
+        self.base_url = f"https://api.helius.xyz/v0/token-metadata?apiKey={self.helius_api_key}"
+    
+    async def check_token(self, token_address: str) -> Dict[str, Any]:
+        async with aiohttp.ClientSession() as session:
+            try:
+                url = f"{self.base_url}&mint={token_address}"
+                async with session.get(url) as response:
+                    data = await response.json()
+                    
+                    if not data:
+                        return {"score": 0, "reason": "Token not found"}
+                    
+                    token_info = data[0]
+                    mint_authority = token_info.get("mint_authority")
+                    freeze_authority = token_info.get("freeze_authority")
+                    
                     score = 100
-                    if not is_safe:
-                        score = 50
-                        if mint_auth and mint_auth != "None":
-                            score -= 25
-                        if freeze_auth and freeze_auth != "None":
-                            score -= 25
+                    reasons = []
+                    
+                    if mint_authority:
+                        score -= 50
+                        reasons.append("Mint authority not renounced")
+                    
+                    if freeze_authority:
+                        score -= 30
+                        reasons.append("Freeze authority not renounced")
+                    
+                    if not token_info.get("name"):
+                        score -= 10
+                        reasons.append("Missing name")
+                    
+                    if not token_info.get("symbol"):
+                        score -= 10
+                        reasons.append("Missing symbol")
+                    
                     return {
-                        'is_safe': is_safe,
-                        'mint_authority': mint_auth,
-                        'freeze_authority': freeze_auth,
-                        'security_score': max(0, score),
-                        'safety_notes': notes
+                        "score": max(0, score),
+                        "reasons": reasons,
+                        "mint_authority": mint_authority,
+                        "freeze_authority": freeze_authority,
+                        "name": token_info.get("name"),
+                        "symbol": token_info.get("symbol")
                     }
-        except Exception as e:
-            logger.error(f"Security error: {e}")
-            return self._default(str(e))
-
-    def _default(self, reason):
-        return {
-            'is_safe': False,
-            'mint_authority': 'Unknown',
-            'freeze_authority': 'Unknown',
-            'security_score': 0,
-            'safety_notes': [reason]
-        }
+                    
+            except Exception as e:
+                return {"score": 0, "reason": f"Error: {str(e)}"}

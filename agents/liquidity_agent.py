@@ -1,59 +1,67 @@
 import aiohttp
-import logging
-
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+from typing import Dict, Any
 
 class LiquidityAgent:
     def __init__(self):
-        self.dexscreener_url = "https://api.dexscreener.com/latest/dex"
-
-    async def check_token(self, token_mint: str, chain: str = "solana"):
-        try:
-            async with aiohttp.ClientSession() as session:
-                chains = [chain, "solana", "base", "bsc", "arbitrum"]
-                for c in chains:
-                    url = f"{self.dexscreener_url}/tokens/{c}/{token_mint}"
-                    async with session.get(url) as resp:
-                        if resp.status == 200:
-                            data = await resp.json()
-                            if data.get('pairs'):
-                                best = data['pairs'][0]
-                                liq = float(best.get('liquidity', {}).get('usd', 0) or 0)
-                                mcap = float(best.get('marketCap', 0) or 0)
-                                price = float(best.get('priceUsd', 0) or 0)
-                                if liq >= 100000:
-                                    sc = 100
-                                elif liq >= 50000:
-                                    sc = 80
-                                elif liq >= 10000:
-                                    sc = 60
-                                elif liq >= 5000:
-                                    sc = 40
-                                elif liq >= 1000:
-                                    sc = 20
-                                else:
-                                    sc = 10
-                                if mcap > 1000000:
-                                    sc = min(100, sc + 20)
-                                elif mcap > 100000:
-                                    sc = min(100, sc + 10)
-                                return {
-                                    'liquidity_usd': liq,
-                                    'market_cap_usd': mcap,
-                                    'price_usd': price,
-                                    'liquidity_score': min(100, sc)
-                                }
-                return self._default("No pairs")
-        except Exception as e:
-            logger.error(f"Liquidity error: {e}")
-            return self._default(str(e))
-
-    def _default(self, reason):
-        return {
-            'liquidity_usd': 0,
-            'market_cap_usd': 0,
-            'price_usd': 0,
-            'liquidity_score': 0,
-            'error': reason
-        }
+        self.dexscreener_url = "https://api.dexscreener.com/latest/dex/tokens"
+    
+    async def get_liquidity_data(self, token_address: str) -> Dict[str, Any]:
+        async with aiohttp.ClientSession() as session:
+            try:
+                url = f"{self.dexscreener_url}/{token_address}"
+                async with session.get(url) as response:
+                    data = await response.json()
+                    
+                    if not data.get("pairs"):
+                        return {
+                            "liquidity_usd": 0,
+                            "market_cap": 0,
+                            "price_usd": 0,
+                            "volume_24h": 0,
+                            "score": 0
+                        }
+                    
+                    pair = data["pairs"][0]
+                    liquidity_usd = float(pair.get("liquidity", {}).get("usd", 0))
+                    market_cap = float(pair.get("marketCap", 0))
+                    price_usd = float(pair.get("priceUsd", 0))
+                    volume_24h = float(pair.get("volume", {}).get("h24", 0))
+                    
+                    score = 0
+                    if liquidity_usd > 100000:
+                        score += 30
+                    elif liquidity_usd > 50000:
+                        score += 20
+                    elif liquidity_usd > 20000:
+                        score += 10
+                    
+                    if market_cap > 1000000:
+                        score += 30
+                    elif market_cap > 500000:
+                        score += 20
+                    elif market_cap > 100000:
+                        score += 10
+                    
+                    if volume_24h > 500000:
+                        score += 40
+                    elif volume_24h > 100000:
+                        score += 20
+                    
+                    return {
+                        "liquidity_usd": liquidity_usd,
+                        "market_cap": market_cap,
+                        "price_usd": price_usd,
+                        "volume_24h": volume_24h,
+                        "score": min(100, score),
+                        "pair": pair
+                    }
+                    
+            except Exception as e:
+                return {
+                    "liquidity_usd": 0,
+                    "market_cap": 0,
+                    "price_usd": 0,
+                    "volume_24h": 0,
+                    "score": 0,
+                    "error": str(e)
+                }
